@@ -23,7 +23,6 @@ function spatialInfo(image){
  return {crs,zone,transform,spacing:fmt(dx)+(fmt(dx)===fmt(dy)?'':' × '+fmt(dy))+' '+unit+'/px'}
 }
 
-   (route?'':section('田块识别与编辑','从植被覆盖、田埂暗线及田块朝向提取边界，按面积推荐主田块。近景适合稻株纹理清晰的影像，常规适合多田块全景。可手绘或修改，保存后重新推荐入口。金色圆点表示其他田块的入口。'))+
 async function decodeDOM(file){
  updateTask(2,'读取 GeoTIFF 文件头')
  const tif=await GeoTIFF.fromBlob(file)
@@ -194,6 +193,7 @@ function methodText(){
   const section=(title,body,open=false)=>'<details'+(open?' open':'')+'><summary>'+title+'</summary><p>'+body+'</p></details>'
   return '<b>田块 '+plot.id+' · '+(route?'正常稻作业路径':'入田口与作业原则')+'</b>'+
    '<p>先开边，再向心回转。小斑块随正常稻收割，大斑块留待后续定向作业，狭窄余区往复补割。</p>'+
+   (route?'':section('田块识别与编辑','从植被覆盖、田埂暗线及田块朝向提取边界，按面积推荐主田块。近景适合稻株纹理清晰的影像，常规适合多田块全景。可手绘或修改，保存后重新推荐入口。金色圆点表示其他田块的入口。'))+
    section('01　坐标与田内斑块',(geo?.virtual?'以图像左下角为虚拟原点，向右、向上为正。按假设宽度除以像素宽度估算 GSD，可手动修改。局部米制坐标、面积和距离均为模拟值。':'按 DOM 的地理参考转换到 UTM 平面，以米计算。')+'按田界裁剪倒伏掩膜，重新拆分连通斑块。面积达到阈值的斑块作为避让区。')+
    section('02　入口推荐与可达范围','沿边界采样，比较外侧疑似道路、与田角的距离、田内倒伏及扣除机宽余量后的连通区域大小。建议人工复核。计算距边界与避让区的欧氏距离，按机宽的一半加网格余量留出净距。从入口附近搜索连通区域。',!route)+
    section('03　开边与向心回转','按割幅的 1/16 建立约 10.75 cm 网格，从外到内提取等距线。前 1～3 层用于开边，后续继续向心回转。相邻线间距约 1.61 m，给 1.72 m 割幅留约 11 cm 重叠。',!!route)+
