@@ -8,7 +8,7 @@ const status=label=>postMessage({type:'status',label})
 let session,backend,weights
 async function setup(model,preferGPU){
  status('加载模型权重')
- const res=await loadParts('assets/'+model+'.onnx',(i,n)=>status('下载模型权重 · '+i+'/'+n))
+ const res=await loadParts('assets/'+model+'.onnx',n=>status('下载与校验模型权重 · '+n+'%'))
  weights=new Uint8Array(await res.arrayBuffer())
  if(preferGPU&&navigator.gpu){
   try{

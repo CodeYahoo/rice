@@ -24,7 +24,7 @@ async function stitch(){
    const thumb=new Image()
    thumb.src=result.previewUrl
    await thumb.decode()
-   const blob=await loadParts(result.downloadUrl,(n,total)=>updateTask(Math.round(n/total*98),'下载实测 DOM · '+n+'/'+total))
+   const blob=await loadParts(result.downloadUrl,n=>updateTask(Math.round(n*.98),'下载与校验实测 DOM'))
    const file=new File([blob],'field-4-DOM.tif',{type:'image/tiff'})
    mosaic={...result,file,downloadUrl:URL.createObjectURL(file)}
   }else{
