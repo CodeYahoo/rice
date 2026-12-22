@@ -17,12 +17,12 @@ function forgetScan(){
  $('#tileFrame').hidden=true
 }
 function scanActions(){
- const plan=`<button class="primary" data-action="next">路径规划<small>（田块分割）</small>${icon('arrow')}</button>`
+ const plan=`<button class="primary" data-action="next" data-stage="3">路径规划${icon('arrow')}</button>`
  if(demo())return '<button class="primary" data-action="home">返回首页</button>'
  if(scanning())return '<button class="primary runScan" data-action="cancelScan">停止识别</button>'
  if(scanVisible()&&scanState.complete)
   return '<button class="secondary" data-action="scan">重新识别</button>'+plan
- return `<button class="primary" data-action="scan" ${mosaic?'':'disabled'}><span class="stepBadge">2</span> 开始倒伏识别</button>`
+ return `<button class="primary" data-action="scan" data-stage="2" ${mosaic?'':'disabled'}>开始倒伏识别</button>`
 }
 function scanPanel(){
  if(!mosaic)return `<p>请先拼接航片或直接导入 DOM，再对完整影像进行识别。</p>

@@ -360,7 +360,7 @@ function parcelEditor(){
  function footer(){
   if(entryPlan?.route)return '<button class="primary" id="exportEntry">导出路径预览 JSON</button>'
   if(entryPlan?.worker)return '<button class="primary" id="stopHarvest"><span aria-hidden="true">■</span> 停止计算</button>'
-  if(entryPlan)return '<button class="primary" id="planHarvest" '+(canHarvest()?'':'disabled')+'>生成正常稻收割路径 →</button>'
+  if(entryPlan)return '<button class="primary" id="planHarvest" data-stage="3" '+(canHarvest()?'':'disabled')+'>生成全田收割路径 →</button>'
   return '<button id="planHarvest" class="primary" disabled>'+(tool?'请先保存或取消边界编辑':running?'正在提取边界…':'请选择田块')+'</button>'
  }
  function sync(){

@@ -1,5 +1,5 @@
 *{box-sizing:border-box}
-:root{font:14px "Microsoft YaHei UI","PingFang SC",sans-serif;color:#192f2a;--green:#087c58;--line:#e3ebe7;--mint:#edf8f3;accent-color:var(--green)}
+:root{font:14px "Microsoft YaHei UI","PingFang SC",sans-serif;color:#192f2a;--green:#087c58;--line:#e3ebe7;--mint:#eaf6ef;--action-ink:#086348;--action-hover:#d4eddf;--warning:#916600;accent-color:var(--green)}
 body,h2,h3,p{margin:0}
 body{height:100dvh;display:flex;flex-direction:column}
 button,input{font:inherit;color:inherit}
@@ -103,7 +103,7 @@ footer>button.original:first-child:not(.primary){width:92px;flex:none;color:var(
 .task{padding:13px 15px;margin:12px 0;background:#eff8f4;border-radius:10px;color:#125742;font-size:13px;line-height:1.6}
 .task label{margin:5px 0}
 .task progress{display:block;width:100%;margin-top:7px}
-.task.error{background:#fff1df;color:#894a13}
+.task.error{background:transparent;color:var(--warning);padding-inline:0}
 .task a{display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;border:1px solid #73b59f;border-radius:7px;padding:8px;color:var(--green);margin-top:10px;font-weight:bold;background:white}
 .task a:hover{background:#dbf3e8}
 #map.dom-view #base{filter:none}
@@ -248,7 +248,7 @@ footer [data-action=scan],footer [data-action=next]{white-space:nowrap}
 #techBody,#readout{scrollbar-color:#ffffff55 transparent;scrollbar-width:thin;touch-action:pan-y;overscroll-behavior:contain}
 #techBody{padding:13px 16px 16px}
 #techBody p{color:#f1faf7}
-#techBody .caution{color:#fff0c2;background:#ffd88516}
+#techBody .caution{color:#ffdf67;background:transparent;padding:0}
 @media(max-width:1140px){
  #technology,#monitor{width:39%}
  .utilities{gap:5px}
@@ -317,7 +317,6 @@ footer [data-action=scan],footer [data-action=next]{white-space:nowrap}
  #statusline{font-size:11px}
 }
 
-.stepBadge{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#e0f9e9;color:#076448;font:700 14px/1 Arial}
 .brand{gap:14px}
 .partners{display:flex;align-items:center;gap:10px;background:#fff;border-radius:9px;padding:6px 10px}
 .partners img{width:auto;height:36px;display:block}
@@ -409,7 +408,8 @@ footer [data-parcel]{font-size:14px}
 .gateOptions{display:flex;gap:6px}
 .gateOptions button{flex:1;padding:7px 2px;background:#ecf5f0;font-weight:bold}
 .gateOptions button.on{color:#fff;background:var(--green)}
-#entryPanel .gateWarning{background:#fff5dc;color:#714f17;border-radius:8px;padding:7px 10px}
+#entryPanel .gateWarning,#entryPanel .gateWarning p{color:var(--warning);background:transparent;font-weight:500}
+#entryPanel .gateWarning{padding:4px 0}
 #entryStats{border:1px solid #cee2da;border-radius:9px;background:#f4faf7;padding:10px;margin-top:12px}
 #entryPanel label{margin-top:12px}
 #entryPanel input[type=number]{width:80px}
@@ -426,9 +426,6 @@ footer [data-parcel]{font-size:14px}
 #reviewEntry{color:var(--green)}
 
 
-footer [data-action=next] small{font-size:10px;font-weight:500;color:#fff}
-footer:has([data-action=scan]) [data-action=next]{flex:1.55;padding:0 4px;gap:0}
-footer:has([data-action=next]) [data-action=scan]{flex:1;padding:0 4px;font-size:13px}
 #parcelLayer [data-gate]{cursor:pointer}
 #parcelLayer [data-gate]:hover{opacity:1}
 #entryPanel .boundaryDash{border-top:1.5px dashed #ed363b;height:0;box-shadow:none;border-radius:0}
@@ -521,3 +518,40 @@ footer:has([data-action=next]) [data-action=scan]{flex:1;padding:0 4px;font-size
 #homeLink:not([hidden]){display:inline-flex;color:#b6ffdb;margin-left:12px;font-size:12px;letter-spacing:0;padding:0 5px;border-left:1px solid #ffffff52;border-radius:0;padding-left:10px}
 #homeLink:hover{text-decoration:underline}
 #homeLink[hidden]{display:none}
+.lodgedStats{padding:10px 12px;border-radius:10px;border:1px solid #acd5eb;background:#f0f9ff}
+.lodgedStats b{color:#165675}
+
+/* Shared controls across the three steps. Keep map and legend colours independent. */
+#panel :is(button,.saveMask,.task a,select,input[type=number],summary):not([data-action^=remove],[data-parcel=remove],.primary),
+#choices button,footer :is(.secondary,.original,[data-action=prev]){
+ background:var(--mint);color:var(--action-ink);border-color:#c2dfd1;border-radius:8px;
+}
+#panel :is(summary,#reviewEntry,#autoScale,.heading button,.parcelTitle button,[data-action=clear]){
+ padding:5px 9px;font-weight:600;cursor:pointer
+}
+#panel :is(.tabs,.gateOptions){background:transparent;padding-inline:0;gap:4px}
+#panel .item{background:var(--mint)}
+#panel .item button:first-child{background:transparent}
+#panel :is(.item.on,.model.on,.parcelList .chosen),#choices button.on{
+ background:#d4f0e0;color:#07573f;border-color:var(--green)
+}
+#panel :is(.tabs .selected,.gateOptions .on,.parcelScales .on,#routePlay,#playLodged,#soloLodged[aria-pressed=true]){
+ background:var(--green);color:white;border-color:var(--green);font-weight:600
+}
+#panel :is(.item,.model) small{color:#49685c}
+#panel :is(.harvestKey,label:has(input[type=checkbox])){cursor:pointer;padding:5px 8px;border-radius:7px;background:var(--mint);color:var(--action-ink)}
+#entryPanel label.harvestKey{margin:5px 0}
+#panel input[type=checkbox],#panel select,#panel input[type=range]{cursor:pointer}
+#panel :is(.gateWarning label,.gateWarning b){color:var(--warning)}
+#panel :is(button:not(.on,.chosen,.selected,.primary,[data-action^=remove],[data-parcel=remove],#routePlay,#playLodged,[aria-pressed=true]),summary,.saveMask,.task a,.harvestKey):not(:disabled):hover,
+footer :is(.secondary,.original,[data-action=prev]):hover{background:var(--action-hover)}
+#panel :is(.tabs .selected,.gateOptions .on,.parcelScales .on,#routePlay,#playLodged):hover{background:#056646}
+#panel .item button[data-action^=remove]{background:transparent}
+#panel .item button[data-action^=remove]:hover{color:#ae352e;background:#feece8}
+#panel .item button:first-child:hover{background:var(--action-hover)}
+#techGrip button,#fold{background:#ffffff12}
+#techGrip button:hover,#fold:hover{background:#ffffff23}
+footer [data-stage]::before{content:attr(data-stage);display:inline-grid;place-items:center;flex:none;width:21px;height:21px;border-radius:50%;background:#e0f9e9;color:#076448;font:700 13px/1 Arial}
+@media(max-width:380px){footer [data-stage]::before{width:18px;height:18px;font-size:12px}}
+footer:has([data-action=scan]) [data-action=next],footer:has([data-action=next]) [data-action=scan]{flex:1;white-space:nowrap;gap:4px;font-size:14px}
+:is(button,select,input,a,summary):focus-visible{outline:2px solid #23ad83;outline-offset:2px}

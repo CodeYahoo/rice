@@ -39,7 +39,7 @@ async function stitch(){
 function resultCard(){
  if(busy)return '<div class="task"><b id="stage">'+esc(stage)+'  '+progress+'%</b><progress id="bar" max="100" value="'+progress+'"></progress></div>'
  if(problem)return '<div class="task error" role="alert">'+esc(problem)+'<button data-action="dismiss">关闭提示</button></div>'
- if(!mosaic)return '<small class="note">'+(group().result?'实测示例 · 已解算 DOM 约 173 MiB':'模拟航片 · 按影像特征拼接，无真实坐标')+'</small>'
+ if(!mosaic)return '<small class="note">'+(group().result?'实测示例 · 已解算 DOM 约 173 MiB':fieldLayouts[field]?.wide?'宽幅旋转拼接 · 无真实坐标':'多航带融合 · 无真实坐标')+'</small>'
  const m=mosaic
  if(m.imported)return `<div class="task"><b>已导入 · 无需拼接</b>
  <label>坐标系 <b>${esc(m.crs)}</b></label><label>影像尺寸 <b>${m.size.join(' × ')} px</b></label>
@@ -58,42 +58,71 @@ function resultCard(){
 }
 
 
-async function composeStrip(rows){
- if(rows.length<2)throw Error('请至少保留两张有重叠的航片')
- const N=2048
- const corners=rows.flatMap(({T})=>[[0,0],[0,N],[N,N],[N,0]].map(([x,y])=>T.map(([a,b,c])=>a*x+b*y+c)))
- const limits=[0,1].map(i=>[Math.floor(Math.min(...corners.map(p=>p[i]))),Math.ceil(Math.max(...corners.map(p=>p[i])))])
- const [[left,right],[top,bottom]]=limits
- const canvas=document.createElement('canvas')
- canvas.width=right-left;canvas.height=bottom-top
- const out=canvas.getContext('2d')
- const slice=document.createElement('canvas')
- slice.width=slice.height=N
- const ctx=slice.getContext('2d')
- for(let i=0;i<rows.length;i++){
-  const [[a,b,x],[c,d,y]]=rows[i].T
-  const dy=i?y-rows[i-1].T[1][2]:0
-  if(dy>N-100)throw Error('剩余航片之间有缺口，请恢复本组后重试')
-  updateTask(Math.round(90*(i+1)/rows.length),'按图像特征拼接 '+(i+1)+' / '+rows.length)
-  const image=new Image()
-  image.src=rows[i].url
-  await image.decode()
-  ctx.globalCompositeOperation='copy'
-  ctx.drawImage(image,0,0)
-  if(i){
-   const seam=(N-dy)/2
-   const fade=ctx.createLinearGradient(0,seam-25,0,seam+25)
-   fade.addColorStop(0,'transparent');fade.addColorStop(1,'black')
-   ctx.globalCompositeOperation='destination-in'
-   ctx.fillStyle=fade;ctx.fillRect(0,0,N,N)
+// T maps original 4096 px photo coordinates to the verified crop. Blend by
+// distance from all four edges, regardless of strip direction or draw order.
+function blendFrame(ctx,row,output,weights){
+ const [[a,b,x],[c,d,y]]=row.T
+ const {width:w,height:h,data:dst}=output
+ const n=4096,det=a*d-b*c
+ const xs=[x,x+a*n,x+b*n,x+(a+b)*n],ys=[y,y+c*n,y+d*n,y+(c+d)*n]
+ const left=Math.max(0,Math.floor(Math.min(...xs))),right=Math.min(w,Math.ceil(Math.max(...xs)))
+ const top=Math.max(0,Math.floor(Math.min(...ys))),bottom=Math.min(h,Math.ceil(Math.max(...ys)))
+ const bw=right-left,bh=bottom-top
+ if(bw<=0||bh<=0)return
+ const src=ctx.getImageData(left,top,bw,bh).data
+ for(let r=top;r<bottom;r++){
+  const dy=r+.5-y,dx=left+.5-x
+  let u=(d*dx-b*dy)/det,v=(a*dy-c*dx)/det
+  let k=r*w+left,j=(r-top)*bw*4
+  for(let col=left;col<right;col++,k++,j+=4,u+=d/det,v-=c/det){
+   if(!src[j+3])continue
+   const edge=Math.max(1,Math.min(u,n-u,v,n-v))/2048
+   const cube=edge*edge*edge,weight=cube*cube
+   const ratio=weight/(weights[k]+weight)
+   weights[k]+=weight
+   const i=k*4
+   dst[i]+=(src[j]-dst[i])*ratio
+   dst[i+1]+=(src[j+1]-dst[i+1])*ratio
+   dst[i+2]+=(src[j+2]-dst[i+2])*ratio
+   dst[i+3]=255
   }
-  out.setTransform(a,c,b,d,x-left,y-top)
-  out.drawImage(slice,0,0)
+ }
+}
+
+async function composeStrip(rows){
+ if(rows.length<2)throw Error('请至少保留两张航片')
+ const layout=fieldLayouts[rows[0].layout]
+ if(!layout)throw Error('未找到本组航片的配准参数')
+ const {wide,size:[w,h]}=layout
+ if(wide&&rows.length!==3)throw Error('宽幅拼接需要完整的三张影像，请恢复本组')
+ const canvas=document.createElement('canvas')
+ canvas.width=w;canvas.height=h
+ const ctx=canvas.getContext('2d',{willReadFrequently:!wide})
+ const output=wide?null:ctx.createImageData(w,h)
+ const weights=wide?null:new Float32Array(w*h)
+ for(const [i,row] of rows.entries()){
+  const [[a,b,x],[c,d,y]]=row.T
+  updateTask(Math.round(92*i/rows.length),(wide?'宽幅旋转拼接 ':'多航带配准融合 ')+(i+1)+' / '+rows.length)
+  const res=await fetch(row.url)
+  if(!res.ok)throw Error('无法读取 '+row.name)
+  const image=await createImageBitmap(await res.blob(),{imageOrientation:'none'})
+  try{
+   if(image.width!==4096||image.height!==4096)throw Error(row.name+' 的原图尺寸不匹配')
+   ctx.resetTransform()
+   if(!wide)ctx.clearRect(0,0,w,h)
+   ctx.setTransform(a,c,b,d,x,y)
+   ctx.drawImage(image,0,0)
+   if(!wide)blendFrame(ctx,row,output,weights)
+  }finally{image.close()}
+ }
+ if(!wide){
+  if(weights.includes(0))throw Error('剩余航片未覆盖完整田块，请恢复本组或补回缺失航片')
+  ctx.putImageData(output,0,0)
  }
  updateTask(96,'生成无坐标 PNG')
  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+ canvas.width=canvas.height=1
  if(!blob)throw Error('无法生成拼接图')
  const url=URL.createObjectURL(blob)
- return {relative:true,size:[canvas.width,canvas.height],registered:rows.length,previewUrl:url,downloadUrl:url}
+ return {relative:true,wide,size:[w,h],registered:rows.length,previewUrl:url,downloadUrl:url}
 }
-

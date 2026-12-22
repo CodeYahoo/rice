@@ -143,7 +143,7 @@ function refreshMonitor(){
  const active=busy||problem
  if(entryPlan?.geo?.virtual)addRow('模拟 GSD',(entryPlan.geo.gsd*100).toFixed(3)+' cm/px')
  const value=entryPlan?.status?.percent??(fieldInfo?(fieldInfo.working?40:100):scan?(scan.complete?100:Math.min(99,Math.floor(scan.done*100/scan.total))):active?progress:page===0&&m?100:0)
- const text=entryPlan?.status?.label|| (entryPlan?(entryPlan.route?'正常稻路径预览完成':'入田口待现场核验'):fieldInfo?fieldInfo.status:scan?scan.message:problem?'处理失败':busy?stage:page===1?(demo()?'已显示历史识别结果':m?'等待开始识别':'请先拼接或导入 DOM'):page===2?(demo()?'示例路径回放':'待接入路径规划'):m?.imported?'DOM 导入完成':m?.prepared?'预计算成果已加载':m?.relative?'浏览器拼接完成':m?'正射影像已就绪':items().length?'等待开始拼接':'等待导入航片')
+ const text=entryPlan?.status?.label|| (entryPlan?(entryPlan.route?'全田路径预览完成':'入田口待现场核验'):fieldInfo?fieldInfo.status:scan?scan.message:problem?'处理失败':busy?stage:page===1?(demo()?'已显示历史识别结果':m?'等待开始识别':'请先拼接或导入 DOM'):page===2?(demo()?'示例路径回放':'待接入路径规划'):m?.imported?'DOM 导入完成':m?.prepared?'预计算成果已加载':m?.relative?'浏览器拼接完成':m?'正射影像已就绪':items().length?'等待开始拼接':'等待导入航片')
  $('#details').innerHTML=rows.join('')
  const status=entryPlan?.status
  let pair=$('#flowMonitor')
@@ -151,11 +151,11 @@ function refreshMonitor(){
   if(!pair){
    pair=document.createElement('div');pair.id='flowMonitor'
    $('#meter').after(pair)
-   pair.innerHTML='<div class="flowBars"></div><div class="flowTitle"><b>计算记录</b><span>0 / 8 已完成</span></div>'+logBox(entryPlan)
+   pair.innerHTML='<div class="flowBars"></div><div class="flowTitle"><b>计算记录</b><span>0 / '+harvestStages.length+' 已完成</span></div>'+logBox(entryPlan)
   }
   pair.querySelector('.flowBars').innerHTML=dualMeters(status)
  }else pair?.remove()
- $('#phase').textContent=status?stageNumber(status.i)+' / 08　'+text:text
+ $('#phase').textContent=status?stageNumber(status.i)+' / 0'+harvestStages.length+'　'+text:text
  $('#percent').textContent=problem?'—':value+'%'
  $('#meter').value=value
  $('#duration').textContent=entryPlan?.status?(entrySettings.paced?'浏览器本地计算 · 分阶段演示':'浏览器本地计算'):entryPlan?.route?'纯计算耗时 · '+entryPlan.route.data.computeMs.toFixed(0)+' ms':scan?'整图识别 · '+(scan.ms/1000).toFixed(1)+' s':(active||(!page&&m))&&jobName?jobName+' · '+(elapsed/1000).toFixed(1)+' s':steps[page]
@@ -180,9 +180,12 @@ function mosaicMethod(){
  technique('分块预览','分块读取原始波段并缩小生成预览。倒伏识别会重新读取原图窗口，排除透明和无数据像素。')
  const sample=mosaic?mosaic.relative:!local.length&&!group().result
  const ready=mosaic?mosaic.prepared:!local.length&&group().result&&selected.length===group().rows.length
+ if(sample&&(mosaic?mosaic.wide:fieldLayouts[selected[0]?.layout]?.wide))return '<b>宽幅示例 · 浏览器拼接</b>'+
+ technique('旋转与排列','三张宽幅影像分别顺时针旋转 90°，按已核实的上下顺序连接。')+
+ technique('裁切输出','按田埂和道路范围裁取 3570 × 8990 像素。无实测坐标，输出为 PNG。')
  if(sample)return '<b>模拟航片 · 浏览器拼接</b>'+
  technique('预先配准','离线用 SIFT 提取重叠区域的特征点，使用 RANSAC 剔除误匹配。网站随示例提供配准参数。')+
- technique('像素变换与接缝羽化','浏览器按保留航片的位置将像素映射到同一画布，平滑融合重叠区。模拟定位无法用于测绘，输出为无坐标 PNG。')+
+ technique('像素变换与接缝羽化','按多条航带的配准参数映射原片，输出与候选图相同的裁幅。重叠区优先使用靠近影像中心的像素。模拟定位无法用于测绘，输出为无坐标 PNG。')+
  '<details><summary>带定位航片如何生成 DOM？</summary>'+solve+'</details>'
  return (ready?'<b>实测示例 · 已预先解算</b><p>点击拼接直接加载随网站提供的 DOM。以下为成果制作流程。</p>':'<b>实测航片 · 本机拼接服务</b><p>常规定位航片按下列流程处理。若文件指纹匹配内置模拟航带，则切换到浏览器像素拼接。</p>')+solve
 }
@@ -191,14 +194,15 @@ function methodText(){
  if(page===2&&entryPlan){
   const {route,plot,geo}=entryPlan
   const section=(title,body,open=false)=>'<details'+(open?' open':'')+'><summary>'+title+'</summary><p>'+body+'</p></details>'
-  return '<b>田块 '+plot.id+' · '+(route?'正常稻作业路径':'入田口与作业原则')+'</b>'+
-   '<p>先开边，再向心回转。小斑块随正常稻收割，大斑块留待后续定向作业，狭窄余区往复补割。</p>'+
+  return '<b>田块 '+plot.id+' · '+(route?'全田作业路径':'入田口与作业原则')+'</b>'+
+   '<p>先开边，再向心回转。小斑块随正常稻收割，狭窄余区往复补割，最后定向收割大倒伏斑块。</p>'+
    (route?'':section('田块识别与编辑','从植被覆盖、田埂暗线及田块朝向提取边界，按面积推荐主田块。近景适合稻株纹理清晰的影像，常规适合多田块全景。可手绘或修改，保存后重新推荐入口。金色圆点表示其他田块的入口。'))+
    section('01　坐标与田内斑块',(geo?.virtual?'以图像左下角为虚拟原点，向右、向上为正。按假设宽度除以像素宽度估算 GSD，可手动修改。局部米制坐标、面积和距离均为模拟值。':'按 DOM 的地理参考转换到 UTM 平面，以米计算。')+'按田界裁剪倒伏掩膜，重新拆分连通斑块。面积达到阈值的斑块作为避让区。')+
    section('02　入口推荐与可达范围','沿边界采样，比较外侧疑似道路、与田角的距离、田内倒伏及扣除机宽余量后的连通区域大小。建议人工复核。计算距边界与避让区的欧氏距离，按机宽的一半加网格余量留出净距。从入口附近搜索连通区域。',!route)+
    section('03　开边与向心回转','按割幅的 1/16 建立约 10.75 cm 网格，从外到内提取等距线。前 1～3 层用于开边，后续继续向心回转。相邻线间距约 1.61 m，给 1.72 m 割幅留约 11 cm 重叠。',!!route)+
    section('04　往复补割与转移','沿窄区长边交替布置补割线，短支线尽量就近插入。转移时先检查直连净距，受阻时在可达网格中用广度优先搜索绕行，再简化折线。')+
-   section('05　覆盖率与适用范围','从田内面积扣除避让区，以割幅扫过的目标网格占比估算覆盖率。转移段不计入。方向权重预留给倒伏收割。当前路径未验证整车扫掠、转弯半径、倒车或地面障碍，不可下发。')
+   section('05　倒伏区定向收割','正常稻作业结束后，按邻近顺序选斑块，用复核后的方向点按一致性加权，比较顺向、侧向和斑块长轴的平行割线。方向优先级越高越偏向顺收，越低越注重少转弯和短转移。方向不足时按长轴布线。',!!route)+
+   section('06　覆盖率与适用范围','正常稻、倒伏区和全田分别统计割幅扫过的网格，转移与倒车不计覆盖。当前路径未验证整车扫掠、转弯半径、倒车或地面障碍，不可下发。')
  }
  if(page===2&&seeingDOM())return '<b>田块边界 · 浏览器本地提取</b>'+
  technique('候选区域','在 DOM 上按黄绿色植被覆盖率寻找连通区域，过滤碎片和低纹理水面。按田块朝向拟合矩形，结合连续暗线和沟渠拆分相邻田块。')+

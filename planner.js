@@ -232,7 +232,7 @@ function entryOverlay({l,t,sx,sy}){
  const {plot,options,selected,manual}=entryPlan
  const screen=([x,y])=>[l+x*sx,t+y*sy]
  const boundary=entryPlan.route?.hidden.has('boundary')?'':'<polygon data-field-outline fill="none" points="'+plot.ps.map(screen).join(' ')+'" stroke="'+(manual?'white':entryPlan.route?'#ff494d':'#ffe07a')+'" stroke-width="1.35" stroke-dasharray="5 4"/>'
- if(entryPlan.route)return boundary+harvestOverlay(screen)
+ if(entryPlan.route)return boundary+harvestOverlay(screen,sx)
  return boundary+[...options,...(selected?.label==='手'?[selected]:[])].map(o=>{
   const [x,y]=screen(o.point),on=selected?.label===o.label
   return gateIcon(o.label,x,y,on)
@@ -267,7 +267,7 @@ function entryPanel(){
  <label>方向优先级 <output id="priority">${Math.round(entrySettings.directionWeight*100)}%</output></label>
  <input type="range" id="weight" aria-label="方向优先级" min="0" max="100" value="${Math.round(entrySettings.directionWeight*100)}">
  <div class="scanRow"><small>减少空驶</small><small>顺收优先</small></div>
- <p>${!geo?'请使用有坐标的 DOM 规划米制路径。':!entryPlan.scan?'请先完成第二步倒伏识别。':'大斑块暂留待收，方向优先级用于后续倒伏收割。'}</p><button class="secondary" id="exportEntry" ${!selected||manual?'disabled':''}>导出规划准备数据</button></div>`
+ <p>${!geo?'请使用有坐标的 DOM 规划米制路径。':!entryPlan.scan?'请先完成第二步倒伏识别。':'正常稻收完后处理大斑块。优先级越高，越偏向顺收；调低可减少空驶。'}</p><button class="secondary" id="exportEntry" ${!selected||manual?'disabled':''}>导出规划准备数据</button></div>`
 }
 function entryData(){
  const {plot,scan,selected,geo}=entryPlan
@@ -393,12 +393,12 @@ map.addEventListener('pointerup',e=>{
 },true)
 map.addEventListener('pointercancel',()=>{entryPress=null})
 
-const harvestKinds={head:['开边','#ffbd34'],inward:['向心回转','#53ffce'],finish:['往复补割','#f59bff'],move:['转移','#ffffff']}
+const harvestKinds={head:['开边','#ffbd34'],inward:['向心回转','#53ffce'],finish:['往复补割','#f59bff'],lodged:['倒伏稻收割','#40bcff'],move:['转移','#ffffff']}
 function canHarvest(){
  const p=entryPlan
  return p?.selected&&p.geo&&p.scan&&!p.manual&&!p.worker
 }
-const harvestStages=['田界与斑块栅格化','计算安全净距','分析入口可达范围','提取开边路径','生成向心回转线','安排往复补割','连接作业路径','统计覆盖率']
+const harvestStages=['田界与斑块栅格化','计算安全净距','分析入口可达范围','提取开边路径','生成向心回转线','安排往复补割','倒伏斑块定向收割','连接作业路径','统计全田覆盖率']
 const stageNumber=i=>String(i+1).padStart(2,'0')
 function dualMeters(status){
  return ['step','percent'].map((key,i)=>{
@@ -413,7 +413,7 @@ function logBox(plan){
  return `<div class="flowLog" tabindex="0" role="log" aria-label="已完成的计算步骤">${plan.history.map(logLine).join('')}</div>`
 }
 // Milliseconds for each stage in presentation mode.
-const harvestDurations=[1150,1100,1150,960,850,680,540,400]
+const harvestDurations=[1150,1100,1150,960,850,680,830,540,400]
 // Present only confirmed worker results. Animation time is separate from computeMs.
 function presentHarvest(plan,finish){
  const queue=[],st=plan.status,pace=entrySettings.paced
@@ -446,7 +446,7 @@ function presentHarvest(plan,finish){
     panel.innerHTML=harvestPanel();panel.scrollTop=scroll
    }
    box.insertAdjacentHTML('beforeend',logLine({i,detail}))
-   $('.flowTitle span').textContent=(i+1)+' / 8 已完成'
+   $('.flowTitle span').textContent=(i+1)+' / '+harvestStages.length+' 已完成'
    if(follow)box.scrollTop=box.scrollHeight
    function advance(){
     if(entryPlan!==plan||plan.status!==st)return
@@ -479,11 +479,16 @@ function runHarvest(){
   delete plan.status
   render()
   if(error)tell(error)
-  else{panel.scrollTop=0;fitEntry()}
+  else{
+   panel.scrollTop=0
+   fitEntry()
+   const replay=plan.route.replay
+   if(replay?.legs.length)playRoute(replay)
+  }
  }
  try{
   const avoid=scan.patches.filter(p=>p.areaM2>=entrySettings.smallM2)
-  worker=plan.worker=new Worker('harvest.js')
+  worker=plan.worker=new Worker('harvest.js?v=1ca79f3e7d')
   plan.history=[]
   plan.status={i:0,label:harvestStages[0],percent:0,step:0,metrics:{}}
   if($('#readout').hidden)$('#fold').click()
@@ -494,11 +499,19 @@ function runHarvest(){
    if(entryPlan!==plan||worker!==plan.worker)return
    if(data.progress)return showProgress(...data.progress)
    if(data.error)return finish(data.error)
-   const paths=data.segments.map(seg=>({kind:seg.kind,reverse:seg.direction==='reverse',ps:seg.utm.map(p=>geo.pixel(p,'utm'))}))
-   showProgress(100,'预计覆盖 '+data.percent.toFixed(1)+'%，未覆盖约 '+data.missed.toFixed(1)+' m²',data,{data,paths,hidden:new Set()})
+   const paths=data.segments.map(seg=>({kind:seg.kind,phase:seg.phase,mode:seg.mode,patchId:seg.patchId,reverse:seg.direction==='reverse',ps:seg.utm.map(p=>geo.pixel(p,'utm'))}))
+   showProgress(100,'预计覆盖 '+data.percent.toFixed(1)+'%，未覆盖约 '+data.missed.toFixed(1)+' m²',data,{data,paths,hidden:new Set(['lodged'])})
   }
   worker.postMessage({paced:entrySettings.paced,field:plot.ps.map(geo.utm),gate:geo.utm(selected.point),laps:entrySettings.laps,
    cut:entrySettings.cutWidthM,width:entrySettings.machineWidthM,
+   directionWeight:entrySettings.directionWeight,
+   lodging:avoid.map(p=>({id:p.id,angles:p.samples.filter(a=>a.directed).map(sample=>{
+    const {x,y,axisDeg,reversed,score}=sample
+    const theta=axisDeg*Math.PI/180
+    const sign=outwardSign(x,y,theta,...mosaic.size)*(reversed?-1:1)
+    const [u,v]=geo.utm([x,y]),[a,b]=geo.utm([x+sign*Math.cos(theta),y+sign*Math.sin(theta)])
+    return [Math.atan2(b-v,a-u),score,[u,v]]
+   })})),
    avoid:avoid.map(p=>p.rings.map(r=>{
     const ps=[]
     for(let i=0;i<r.length;i+=2)ps.push(geo.utm([r[i],r[i+1]]))
@@ -510,18 +523,26 @@ function harvestPanel(){
  const {route,status,plot,selected}=entryPlan
  const r=route?.data??status.metrics
  const metric=(key,unit,digits=0)=>r[key]==null?'<span class="awaitMetric">正在计算</span>':r[key].toFixed(digits)+unit
- const stats={head:metric('completed',' 圈'),inward:metric('inner',' 层'),finish:metric('passes',' 趟'),move:metric('travel',' m',1)}
+ const percent=part=>part.percent==null?'无目标':part.percent.toFixed(1)+'%'
+ const stats={lodged:metric('lodgedLength',' m',1),head:metric('completed',' 圈'),inward:metric('inner',' 层'),finish:metric('passes',' 趟'),move:metric('travel',' m',1)}
  const locked=status?'disabled':''
  return `<div id="entryPanel"><button id="reviewEntry" ${locked}>← 调整入田口与参数</button>
- <h2>田块 ${plot.id} · 正常稻收割</h2>
+ <h2>田块 ${plot.id} · 收割路径</h2>
  ${route?replayControls(route):''}${scaleInfo(entryPlan.geo,false)}
- <div id="entryStats"><b>预计覆盖 ${metric('percent','%',1)}</b>
+ <div id="entryStats"><b>全田覆盖 ${metric('percent','%',1)}</b>
  <p>作业线 ${metric('length',' m',1)} · 转移 ${stats.move}</p>
- <p>目标 ${metric('area',' m²',1)} · 未覆盖约 ${metric('missed',' m²',1)}</p></div>
+ <p>目标 ${metric('area',' m²',1)} · 未覆盖约 ${metric('missed',' m²',1)}</p>
+ ${route?`<p>正常稻 ${percent(r.normal)} · 倒伏区 ${percent(r.lodged)}</p>`:''}</div>
  ${route?`<details class="flowArchive"><summary>计算记录 · ${entryPlan.history.length} 步已完成</summary>${logBox(entryPlan)}</details>`:''}
- <p>入田口 ${selected.label} · 避让 ${metric('avoid',' 块')} ≥ ${entrySettings.smallM2} m² 的倒伏区</p>
- ${Object.entries(harvestKinds).map(([key,[title,color]])=>`<label class="harvestKey"><input type="checkbox" checked ${locked} data-track="${key}"><i style="background:${color}"></i>${title}<strong>${stats[key]}</strong></label>`).join('')}
- <label class="harvestKey"><input type="checkbox" checked ${locked} data-track="boundary"><i class="boundaryDash"></i>田块边界</label>
+ <p>入田口 ${selected.label} · 先避让再收割 ${metric('avoid',' 块')} ≥ ${entrySettings.smallM2} m² 的倒伏区</p>
+ ${Object.entries(harvestKinds).map(([key,[title,color]])=>`<label class="harvestKey"><input type="checkbox" ${(route?route.hidden.has(key):key==='lodged')?'':'checked'} ${locked} data-track="${key}" ><i style="background:${color}"></i>${title}<strong>${stats[key]}</strong></label>`).join('')}
+ <label class="harvestKey"><input type="checkbox" ${route?.hidden.has('boundary')?'':'checked'} ${locked} data-track="boundary" ><i class="boundaryDash"></i>田块边界</label>
+ ${route&&r.avoid?`<div class="lodgedStats"><b>倒伏阶段 · ${r.planned} / ${r.avoid} 块已布线</b>
+ <p>顺收 ${r.lodged.usage.with.toFixed(1)} m · 侧收 ${r.lodged.usage.side.toFixed(1)} m · 逆收 ${r.lodged.usage.against.toFixed(1)} m</p>
+ <p>未覆盖约 ${r.lodged.missed.toFixed(1)} m²${r.lodged.undirected?' · '+r.lodged.undirected+' 块方向待核':''}</p>
+ ${r.lodged.crossing?'<p class="gateWarning">'+r.lodged.crossing+' 段转移或调头可能经过未割倒伏区，需复核。</p>':''}
+ ${r.planned<r.avoid?'<p class="gateWarning">部分斑块无法单独布线，请复核田界和机宽净距。</p>':''}
+ </div>`:''}
  ${r.percent<80?'<p class="gateWarning">覆盖率偏低，倒伏区或狭窄通道可能隔断作业范围。可复核入口或分区规划。</p>':''}
  <p>白色虚线表示转移，橙红虚线表示倒车。圆点为起点，方点为终点。</p>
  ${route&&r.turns?.unresolved?'<p class="gateWarning">'+r.turns.unresolved+' 处空间受限或原路折返，未套用倒车模板，需复核。</p>':''}
@@ -529,24 +550,32 @@ function harvestPanel(){
  <button class="secondary" data-entry="fit">定位所选田块</button>
  <b>久保田 PRO888GM · 割幅 1.72 m</b>
  <p>本地规划计算 ${metric('computeMs',' ms')}（不含演示停留）</p>
- <p>作业线间距约 1.61 m，覆盖率按割幅估算。大斑块留待后续处理。</p>
+ <p>作业线间距约 1.61 m，覆盖率按割幅估算。勾选“倒伏稻收割”查看蓝色轨迹。隐藏图层不影响全程回放和导出。</p>
  <p class="gateWarning">仅供几何预览。进田、转弯、倒车及整车通过性需另行验证，不可直接下发。</p></div>`
 }
 panel.addEventListener('change',e=>{
  const key=e.target.dataset.track
  if(!key||!entryPlan?.route)return
  const hidden=entryPlan.route.hidden
+ if(entryPlan.route.solo&&key!=='boundary'&&key!=='move'){
+  entryPlan.route.solo=false
+  $('#soloLodged').setAttribute('aria-pressed','false')
+  $('#soloLodged').textContent='只看倒伏段'
+ }
  if(e.target.checked)hidden.delete(key)
  else hidden.add(key)
  parcels.renderMap()
 })
-function harvestOverlay(screen){
+function harvestOverlay(screen,sx){
  const {route:{paths,hidden},selected}=entryPlan
- const start=screen(paths[0].ps[0]),end=screen(paths.at(-1).ps.at(-1))
- const d={head:'',inward:'',finish:'',move:'',reverse:''}
+ const solo=entryPlan.route.solo
+ const shown=paths.filter(p=>(!solo||p.phase==='lodged')&&!hidden.has(p.kind)&&!hidden.has(p.phase))
+ if(!shown.length)return ''
+ const start=screen(shown[0].ps[0]),end=screen(shown.at(-1).ps.at(-1))
+ const d={head:'',inward:'',finish:'',move:'',reverse:'',lodged:''}
  let arrows=''
- for(const {kind,ps,reverse} of paths){
-  if(hidden.has(kind))continue
+ const markers=new Set()
+ for(const {kind,ps,reverse} of shown){
   const pts=ps.map(screen)
   d[reverse?'reverse':kind]+='M'+pts.map(([x,y])=>x.toFixed(1)+' '+y.toFixed(1)).join('L')
   if(kind==='move'||reverse)continue
@@ -558,12 +587,17 @@ function harvestOverlay(screen){
     marker=`<path transform="translate(${(x+u)/2} ${(y+v)/2}) rotate(${Math.atan2(v-y,u-x)*180/Math.PI})" d="M5 0L-4 -3L-4 3Z" stroke="#13352e" stroke-width=".7" fill="${harvestKinds[kind][1]}"/>`
    }
   }
-  arrows+=marker
+  const mid=pts[Math.floor(pts.length/2)]
+  const cell=Math.floor(mid[0]/14)+','+Math.floor(mid[1]/14)
+  if(kind!=='lodged'||!markers.has(cell)){
+   arrows+=marker
+   if(marker)markers.add(cell)
+  }
  }
  const [a,b]=screen(selected.point)
  return Object.entries(d).map(([kind,path])=>{
   if(!path)return ''
-  const width=kind==='head'||kind==='reverse'?2.4:1.65
+  const width=kind==='lodged'?Math.min(3,Math.max(1,entrySettings.cutWidthM/(entryPlan.geo.gsd||Math.abs(mosaic.transform?.[1])||.04)*sx*.46)):kind==='head'||kind==='reverse'?2.4:1.65
   const dash=kind==='reverse'?'stroke-dasharray="4 2"':kind==='move'?'stroke-dasharray="4 3"':''
   return `<path d="${path}" fill="none" stroke="#032d28" stroke-opacity=".55" stroke-width="${width+1.5}" ${dash}/><path d="${path}" fill="none" stroke="${kind==='reverse'?'#ff6944':harvestKinds[kind][1]}" stroke-width="${width}" stroke-linejoin="round" ${dash}/>`
  }).join('')+arrows+`<circle cx="${start[0]}" cy="${start[1]}" r="5" fill="#ffbd34" stroke="#14392f"/><rect x="${end[0]-4}" y="${end[1]-4}" width="8" height="8" fill="white" stroke="#14392f"/>`+`<g id="routeGate" style="pointer-events:none">${gateIcon(selected.label,a,b,true,true)}</g>`
@@ -646,7 +680,7 @@ function replayControls(route){
    for(let j=1;j<metric.length;j++){
     const len=Math.hypot(metric[j][0]-metric[j-1][0],metric[j][1]-metric[j-1][1])
     if(len<1e-8)continue
-    legs.push({start:total,len,a:path.ps[j-1],b:path.ps[j],kind:path.kind,reverse:path.reverse})
+    legs.push({start:total,len,a:path.ps[j-1],b:path.ps[j],kind:path.kind,phase:path.phase,mode:path.mode,patchId:path.patchId,reverse:path.reverse})
     total+=len
    }
   })
@@ -657,7 +691,8 @@ function replayControls(route){
  <input id="routeSeek" type="range" min="0" max="${r.total}" step="any" value="${r.distance}" aria-label="回放里程">
  <div class="replayRow"><span id="routeDistance">0.0 / ${r.total.toFixed(1)} m</span><span>模拟 · 1× 为 1 m/s</span></div>
  <div class="replayRow replayBtns"><button id="routePlay">▶ 播放</button><button id="routeReset">回起点</button>
- <select id="routeRate" aria-label="回放倍速">${[.5,1,2,4,8,16,32,64].map(v=>`<option value="${v}" ${r.rate===v?'selected':''}>${v}×</option>`).join('')}</select></div></div>`
+ <select id="routeRate" aria-label="回放倍速">${[.5,1,2,4,8,16,32,64].map(v=>`<option value="${v}" ${r.rate===v?'selected':''}>${v}×</option>`).join('')}</select></div>
+ ${route.data.planned?'<div class="replayRow replayBtns"><button id="soloLodged" aria-pressed="false">只看倒伏段</button><button id="playLodged">从倒伏段播放</button></div>':''}</div>`
 }
 function pauseRoute(r){
  r.playing=false
@@ -699,7 +734,7 @@ function updateRouteVehicle(){
   if(r.legs[mid].start<=r.distance)lo=mid
   else hi=mid
  }
- const {a,b,start,len,reverse,kind}=r.legs[lo]
+ const {a,b,start,len,reverse,kind,mode,phase,patchId}=r.legs[lo]
  const t=Math.min(1,Math.max(0,(r.distance-start)/len))
  const box=scene.getBoundingClientRect(),m=map.getBoundingClientRect()
  const sx=box.width/mosaic.size[0],sy=box.height/mosaic.size[1]
@@ -710,14 +745,14 @@ function updateRouteVehicle(){
  sprite.classList.toggle('backing',reverse)
  $('#routeVehicle').style.transform='rotate('+angle+'rad)'
  const ended=r.distance>=r.total
- $('#routePhase').textContent=ended?'已到终点':(reverse?'倒车':harvestKinds[kind][0])+(r.playing?'':' · 暂停')
+ $('#routePhase').textContent=ended?'已到终点':(phase==='lodged'?'倒伏 '+patchId+' · '+(reverse?'倒车':({with:'顺收',side:'侧收',against:'逆收',unknown:'方向待核'}[mode]||'转移')):reverse?'倒车':harvestKinds[kind][0])+(r.playing?'':' · 暂停')
  $('#routePhase').classList.toggle('backing',reverse&&!ended)
  $('#routeSeek').value=r.distance
  $('#routeDistance').textContent=r.distance.toFixed(1)+' / '+r.total.toFixed(1)+' m'
  $('#routePlay').textContent=r.playing?'Ⅱ 暂停':ended?'↻ 重播':r.distance?'▶ 继续':'▶ 播放'
 }
 function playRoute(r){
- if(r.distance>=r.total)r.distance=0
+ if(r.distance>=r.total)r.distance=entryPlan.route.solo?r.legs.find(l=>l.phase==='lodged').start:0
  r.visible=r.playing=true
  let last=performance.now()
  function tick(now){
@@ -733,11 +768,35 @@ function playRoute(r){
 panel.addEventListener('click',e=>{
  const r=entryPlan?.route?.replay
  if(!r)return
+ if(e.target.id==='soloLodged'){
+  const route=entryPlan.route
+  route.solo=!route.solo
+  e.target.setAttribute('aria-pressed',String(route.solo))
+  e.target.textContent=route.solo?'显示全程':'只看倒伏段'
+  if(route.solo){
+   const start=r.legs.find(l=>l.phase==='lodged').start
+   if(r.distance<start){pauseRoute(r);r.distance=start;r.visible=true}
+   route.hidden.delete('lodged')
+   $('[data-track=lodged]').checked=true
+  }
+  parcels.renderMap();updateRouteVehicle()
+ }
+ if(e.target.id==='playLodged'){
+  const first=r.legs.find(l=>l.kind==='lodged')
+  if(!first)return
+  pauseRoute(r)
+  entryPlan.route.hidden.delete('lodged')
+  $('[data-track=lodged]').checked=true
+  parcels.renderMap()
+  r.distance=first.start;r.visible=true
+  return playRoute(r)
+ }
  if(e.target.id==='routePlay'){
   if(!r.playing)return playRoute(r)
   pauseRoute(r);updateRouteVehicle()
  }
  if(e.target.id==='routeReset'){
+  if(entryPlan.route.solo)$('#soloLodged').click()
   pauseRoute(r);r.distance=0;r.visible=true;updateRouteVehicle()
  }
 })
@@ -748,6 +807,7 @@ panel.addEventListener('input',e=>{
  if(e.target.id==='routeSeek'){
   pauseRoute(r);r.visible=true
   const value=e.target.valueAsNumber
+  if(entryPlan.route.solo&&value<r.legs.find(l=>l.phase==='lodged').start)$('#soloLodged').click()
   r.distance=r.total-value<.0001?r.total:value
   updateRouteVehicle()
  }

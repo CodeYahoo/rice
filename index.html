@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>长三角项目-全场景感知与信息融合建模 · 倒伏稻田感知与收割规划系统</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=8c5987fca7">
 <body>
 <header>
  <div class="brand"><div class="partners"><img src="assets/allynav.png" alt="联适技术"><img src="assets/cau.png" alt="中国农业大学"></div><strong><span>长三角项目-全场景感知与信息融合建模<small>倒伏稻田感知与收割规划系统<button id="homeLink" data-action="home" hidden>回首页</button></small></span></strong></div>
@@ -27,11 +27,11 @@
 <input hidden type="file" id="domfile" accept=".tif,.tiff,image/tiff">
 <dialog><button id="close">×</button><h2>使用帮助</h2>
 <p>选择左侧航片查看原图。拖动平移，滚轮或双指缩放，按适应窗口按钮查看全图。</p>
-<p>示例地块1–3使用模拟航片，按预先匹配的像素位置拼接，仅导出无坐标 PNG。示例地块4使用真实 DJI 航片，完整组可查看随站点提供的已解算正射影像并下载 GeoTIFF。示例 1–3 的垃圾桶按钮从当前列表移除航片，恢复本组可撤销。倒伏占比按全图像素统计。路径仅示意，不可用于实机控制。</p>
+<p>示例地块 1、3 分别使用 17 张和 25 张航片进行多航带拼接，地块 2 使用 3 张宽幅影像旋转拼接。前三组均导出无坐标 PNG。示例地块4使用真实 DJI 航片，完整组可查看随站点提供的已解算正射影像并下载 GeoTIFF。示例 1–3 的垃圾桶按钮从当前列表移除航片，恢复本组可撤销。倒伏占比按全图像素统计。路径仅示意，不可用于实机控制。</p>
 <p>已有正射影像可直接导入 GeoTIFF，在浏览器本地生成预览，支持带地理参考的 8/16 位 RGB 和灰度影像。拖动标题栏调整位置，点击各浮窗的减号或加号可单独折叠或展开。</p>
-<p>在线版不接收自有 JPG 航片。请用本机完整版完成空三解算后导入 GeoTIFF。倒伏感知使用浏览器本地推理。实测正射影像从原始 GeoTIFF 分块读取，透明区和无数据区不计入统计。识别过程中自动计算倒伏区内的纹理主轴。黄色箭头展示纹理方向估计，实际根穗朝向需现场核验。提高一致性阈值会隐藏方向较弱的箭头。第三步自动提取候选田块，可点选、手绘和编辑边界。请核对田埂、沟渠、障碍物和影像缺失区。复核入田口后可选择开边圈数并生成正常稻收割路径预览。</p>
+<p>在线版不接收自有 JPG 航片。请用本机完整版完成空三解算后导入 GeoTIFF。倒伏感知使用浏览器本地推理。实测正射影像从原始 GeoTIFF 分块读取，透明区和无数据区不计入统计。识别过程中自动计算倒伏区内的纹理主轴。黄色箭头展示纹理方向估计，实际根穗朝向需现场核验。提高一致性阈值会隐藏方向较弱的箭头。第三步自动提取候选田块，可点选、手绘和编辑边界。请核对田埂、沟渠、障碍物和影像缺失区。复核入田口后可选择开边圈数并先规划正常稻，再生成倒伏稻收割路径。可单独查看倒伏图层或从倒伏段开始回放。</p>
 <p>原图窗口默认 4096 × 4096，指每次从原图读取的范围。选择 512 可按原像素推理，更大窗口将缩放到 512 输入模型。整图掩膜保留原图尺寸，0 为背景、1 为倒伏、255 为无数据。倒伏占比按有效影像像素计算，包含道路等非水稻区域。</p><button class="primary" onclick="this.closest('dialog').close()">知道了</button></dialog>
-<script src="parts.js"></script><script src="download.js"></script><script src="samples.js"></script><dialog id="catalog"><form method="dialog"><button aria-label="关闭更多示例">×</button></form><h2>更多示例</h2><div id="choices"></div><small id="moreHint"></small></dialog>
-<script src="survey.js"></script><script src="api.js"></script><script src="geotiff.js"></script><script src="app.js"></script><script src="inference.js"></script><script src="proj4.js"></script><script src="contours.js"></script><script src="spatial.js"></script><script src="planner.js"></script><script src="parcels.js"></script><script src="dom.js"></script>
+<script src="parts.js?v=32b6868ae1"></script><script src="download.js?v=c4107ed738"></script><script src="samples.js?v=e25fd28547"></script><dialog id="catalog"><form method="dialog"><button aria-label="关闭更多示例">×</button></form><h2>更多示例</h2><div id="choices"></div><small id="moreHint"></small></dialog>
+<script src="survey.js?v=6e4c395464"></script><script src="api.js?v=8f8d68f6a3"></script><script src="geotiff.js?v=bad38ea86b"></script><script src="app.js?v=7739025423"></script><script src="inference.js?v=26384d3ba7"></script><script src="proj4.js?v=5c73f2719b"></script><script src="contours.js?v=9d01488a08"></script><script src="spatial.js?v=612f6502f6"></script><script src="planner.js?v=163a2b98ce"></script><script src="parcels.js?v=dedd35b338"></script><script src="dom.js?v=719129aa23"></script>
 </body></html>
 

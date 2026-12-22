@@ -32,7 +32,7 @@ async function moreExamples(){
  const box=$('#catalog'),list=$('#choices'),hint=$('#moreHint')
  box.showModal()
  function fill(){
-  list.innerHTML=catalog.map((g,i)=>`<button data-field="${i}" class="${!local.length&&field===i?'on':''}"><img src="${esc(g.rows[0].url)}" alt=""><span>${esc(g.title)}<small>${g.rows.length} 张 · ${g.result?esc(g.result.crs):'无地理坐标'}</small></span>${!local.length&&field===i?icon('check'):''}</button>`).join('')
+  list.innerHTML=catalog.map((g,i)=>`<button data-field="${i}" class="${!local.length&&field===i?'on':''}"><img src="${esc(g.rows[0].thumb||g.rows[0].url)}" alt=""><span>${esc(g.title)}<small>${g.rows.length} 张 · ${g.result?esc(g.result.crs):'无地理坐标'}</small></span>${!local.length&&field===i?icon('check'):''}</button>`).join('')
  }
  fill()
  hint.textContent='正在检查其他示例…'
@@ -146,17 +146,17 @@ function render(){
  else if(page===2&&seeingDOM())footer.innerHTML=back+parcels.footer()
  else if(page===2)footer.innerHTML=back+'<button class="primary" data-action="home">返回首页导入影像</button>'
  else{
-  footer.innerHTML=`<button class="primary" data-action="next">下一步 · ${steps[1]} ${icon('arrow')}</button>`
+  footer.innerHTML=`<button class="primary" data-action="next" data-stage="2">${steps[1]} ${icon('arrow')}</button>`
   if(busy){
    $('footer').innerHTML='<button class="primary" disabled>正在处理…</button>'
   }else if(preview){
    $('#caption').innerHTML=icon('grid')+'拼接预览<span>DOM 正射影像</span>'
    if(!current().restored)$('footer').insertAdjacentHTML('afterbegin','<button class="original" data-action="original">查看原片</button>')
   }else{
-   $('footer').innerHTML=`<button class="primary" data-action="stitch">${mosaic?icon('grid')+' 返回拼接成果':'<span class="stepBadge">1</span> '+(group().result?'加载实测 DOM':'航片拼接')}</button>`
+   $('footer').innerHTML=`<button class="primary" data-action="stitch" data-stage="1">${mosaic?icon('grid')+' 返回拼接成果':(group().result?'加载实测 DOM':'航片拼接')}</button>`
   }
  }
- if(page===2&&seeingDOM())$('#caption').innerHTML=icon('layers')+(entryPlan?(entryPlan.route?'正常稻收割':'田界与入田口')+'<span>田块 '+entryPlan.plot.id+'</span>':'田块边界<span>选择与编辑</span>')
+ if(page===2&&seeingDOM())$('#caption').innerHTML=icon('layers')+(entryPlan?(entryPlan.route?'全田收割':'田界与入田口')+'<span>田块 '+entryPlan.plot.id+'</span>':'田块边界<span>选择与编辑</span>')
  else if(page===1&&seeingDOM())$('#caption').innerHTML=icon('layers')+'倒伏感知<span>'+modelLabel()+'</span>'
  else if(seeingDOM())$('#caption').innerHTML=icon('layers')+(mosaic.relative?'拼接预览<span>无地理坐标</span>':'正射影像<span>'+(mosaic.zone?'UTM '+mosaic.zone:esc(mosaic.crs))+'</span>')
  if(!busy&&!page&&!items().length)$('[data-action=stitch]').disabled=true

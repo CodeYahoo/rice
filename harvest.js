@@ -20,7 +20,7 @@ function planHarvest(input){
  do{r=steps.next()}while(!r.done)
  return r.value
 }
-function* harvestSteps({field,avoid,gate,cut,width,laps}){
+function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeight=.5}){
  const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
  const origin=field[0]
  let longest=0,c=1,s=0
@@ -40,7 +40,7 @@ function* harvestSteps({field,avoid,gate,cut,width,laps}){
  const crop=new Uint8Array(N),clear=new Float32Array(N)
  // Even-odd rasterization preserves holes. Mark every obstacle boundary cell,
  // including thin slivers which can fall between adjacent sample rows.
- function fill(rings,value){
+ function fill(rings,value,label=0){
   const rows=new Map()
   for(const r of rings)for(let i=0,j=r.length-1;i<r.length;j=i++){
    const a=r[j],b=r[i],dx=b[0]-a[0],dy=b[1]-a[1]
@@ -55,42 +55,51 @@ function* harvestSteps({field,avoid,gate,cut,width,laps}){
   }
   for(const [y,row] of rows){
    row.sort((a,b)=>a-b)
-   for(let i=1;i<row.length;i+=2)crop.fill(value,y*W+Math.ceil(row[i-1]-.5),y*W+Math.ceil(row[i]-.5))
+   for(let i=1;i<row.length;i+=2){
+    const a=y*W+Math.ceil(row[i-1]-.5),b=y*W+Math.ceil(row[i]-.5)
+    crop.fill(value,a,b)
+    if(label)labels.fill(label,a,b)
+   }
   }
  }
  fill([field.map(grid)],1)
- for(const rings of avoid)fill(rings.map(r=>r.map(grid)),0)
+ const fieldMask=crop.slice(),labels=new Uint32Array(N)
+ avoid.forEach((rings,i)=>fill(rings.map(r=>r.map(grid)),0,i+1))
  yield [14,W+' × '+H+' 网格，避让 '+avoid.length+' 块倒伏区',{avoid:avoid.length}]
  // Euclidean distance transform: vertical passes then lower envelope of parabolas.
- for(let x=0;x<W;x++){
-  let d=0
-  for(let k=x;k<N;k+=W)clear[k]=d=crop[k]?d+1:0
-  d=0
-  for(let k=N-W+x;k>=0;k-=W){d=Math.min(clear[k],d+1);clear[k]=d*d}
- }
- const v=new Int32Array(W),z=new Float64Array(W+1),f=new Float32Array(W)
- let max=0
- for(let y=0;y<N;y+=W){
-  f.set(clear.subarray(y,y+W))
-  let k=0
-  v[0]=0;z[0]=-Infinity;z[1]=Infinity
-  for(let q=1;q<W;q++){
-   let t
-   while(true){
-    const p=v[k]
-    t=(f[q]+q*q-f[p]-p*p)/(2*(q-p))
-    if(t>z[k])break
-    k--
+ function clearance(mask){
+  for(let x=0;x<W;x++){
+   let d=0
+   for(let k=x;k<N;k+=W)clear[k]=d=mask[k]?d+1:0
+   d=0
+   for(let k=N-W+x;k>=0;k-=W){d=Math.min(clear[k],d+1);clear[k]=d*d}
+  }
+  const v=new Int32Array(W),z=new Float64Array(W+1),f=new Float32Array(W)
+  let max=0
+  for(let y=0;y<N;y+=W){
+   f.set(clear.subarray(y,y+W))
+   let k=0
+   v[0]=0;z[0]=-Infinity;z[1]=Infinity
+   for(let q=1;q<W;q++){
+    let t
+    while(true){
+     const p=v[k]
+     t=(f[q]+q*q-f[p]-p*p)/(2*(q-p))
+     if(t>z[k])break
+     k--
+    }
+    v[++k]=q;z[k]=t;z[k+1]=Infinity
    }
-   v[++k]=q;z[k]=t;z[k+1]=Infinity
+   k=0
+   for(let q=0;q<W;q++){
+    while(z[k+1]<q)k++
+    clear[y+q]=Math.sqrt((q-v[k])**2+f[v[k]])
+    max=Math.max(max,clear[y+q])
+   }
   }
-  k=0
-  for(let q=0;q<W;q++){
-   while(z[k+1]<q)k++
-   clear[y+q]=Math.sqrt((q-v[k])**2+f[v[k]])
-   max=Math.max(max,clear[y+q])
-  }
+  return max
  }
+ const max=clearance(crop)
  yield [29,'网格间距 '+(step*100).toFixed(2)+' cm，机宽 '+width.toFixed(2)+' m']
  const spacing=15,margin=width/(2*step)+1,first=margin+1.5
  const start=grid(gate)
@@ -107,8 +116,9 @@ function* harvestSteps({field,avoid,gate,cut,width,laps}){
   return true
  }
  if(!line(start,center(seed),p=>dist(p,start)<1||crop[index(p)]))throw Error('进田方向被阻挡，请重新选择入田口。')
- const queue=new Int32Array(N),parent=new Int32Array(N),reachable=new Uint8Array(N)
- function flood(from,to){
+ const queue=new Int32Array(N),parent=new Int32Array(N)
+ let reachable=new Uint8Array(N)
+ function flood(from,to,avoidUncut=false){
   let head=0,tail=1
   queue[0]=from;parent.fill(-1);parent[from]=from
   while(head<tail){
@@ -116,7 +126,7 @@ function* harvestSteps({field,avoid,gate,cut,width,laps}){
    if(u===to)return
    if(to<0)reachable[u]=1
    for(const j of [u+1,u-1,u+W,u-W]){
-    if(clear[j]>=margin&&parent[j]===-1){parent[j]=u;queue[tail++]=j}
+    if(clear[j]>=margin&&parent[j]===-1&&(!avoidUncut||!labels[j]||covered[j])){parent[j]=u;queue[tail++]=j}
    }
   }
   return tail
@@ -135,26 +145,43 @@ function* harvestSteps({field,avoid,gate,cut,width,laps}){
  }
  // Keep the original coverage order. Round junctions only after all transfers
  // have been inserted, including junctions between separate path segments.
+ let patch=null,mode=null
  function add(kind,points,level=0){
   for(const b of points.slice(1)){
    const a=current,len=dist(a,b)
    if(len<1e-6)continue
    if(!safe(a,b))throw Error('路径净距不足，请更换入田口或检查田块边界。')
-   legs.push({kind,level,a,b,len,heading:Math.atan2(b[1]-a[1],b[0]-a[0])})
+   legs.push({kind,level,patch,mode,a,b,len,heading:Math.atan2(b[1]-a[1],b[0]-a[0])})
    current=b
   }
  }
  function link(end){
-  if(safe(current,end))return add('move',[current,end])
+  // Prefer already worked strips. If they are disconnected, route inside
+  // field clearance and flag transfers that may cross standing lodged rice.
   const from=index(current),to=index(end)
-  flood(from,to)
+  let strict=patch!=null&&(!labels[to]||covered[to])
+  const free=(a,b)=>strict?line(a,b,p=>{
+   const k=index(p)
+   return reachable[k]&&(!labels[k]||covered[k])
+  }):safe(a,b)
+  if(free(current,end))return add('move',[current,end])
+  if(strict){
+   const prev=legs.at(-1)
+   if(prev?.kind==='lodged'&&free(current,prev.a)&&free(prev.a,end)){
+    add('move',[current,prev.a,end]);return
+   }
+   flood(from,to,true)
+   if(parent[to]===-1)strict=false
+  }
+  if(!strict)flood(from,to)
+  if(parent[to]===-1)throw Error('未找到田内连通路径，请分区规划。')
   const route=[end]
   for(let i=to;i!==from;i=parent[i])route.push(center(i))
   route.push(center(from),current);route.reverse()
   const simple=[current]
   for(let i=0;i<route.length-1;){
    let j=i+1
-   while(j+1<route.length&&safe(route[i],route[j+1]))j++
+   while(j+1<route.length&&free(route[i],route[j+1]))j++
    simple.push(route[j]);i=j
   }
   add('move',simple)
@@ -304,31 +331,168 @@ function* harvestSteps({field,avoid,gate,cut,width,laps}){
   tail.sort((a,b)=>dist(current,a[0].points[0])-dist(current,b[0].points[0]))
   work(tail.shift())
  }
+ // Connect only after all normal work has been scheduled. Rebuild clearance
+ // against the field boundary, retaining the old mask for normal maneuvers.
+ const normalReach=reachable
+ const jobs=avoid.map((_,i)=>({id:lodging[i]?.id??i+1,angles:lodging[i]?.angles||[],cells:[]}))
+ const phaseBoundary=legs.length
+ let undirected=0
+ const usage={with:0,side:0,against:0,unknown:0}
+ if(jobs.length){
+  reachable=new Uint8Array(N)
+  clearance(fieldMask)
+  flood(index(current),-1)
+  for(let k=0;k<N;k++)if(fieldMask[k]&&labels[k])jobs[labels[k]-1].cells.push(k)
+ }
+ const fullReach=reachable
+ const weight=Math.max(0,Math.min(1,directionWeight))
+ const order=[]
+ // A concentration-weighted direction and a principal shape axis give
+ // alternative sweep headings. Compare the turn count and directional loss.
+ function prepare(job){
+  let xx=0,yy=0,xy=0,x=0,y=0,dx=0,dy=0,confidence=0
+  const n=job.cells.length
+  if(!n)return
+  for(const k of job.cells){
+   const [u,v]=center(k)
+   x+=u;y+=v;xx+=u*u;xy+=u*v;yy+=v*v
+  }
+  job.center=[x/n,y/n]
+  for(const [angle,score] of job.angles){
+   dx+=Math.cos(angle)*score;dy+=Math.sin(angle)*score;confidence+=score
+  }
+  const known=confidence>0&&Math.hypot(dx,dy)>.15*confidence
+  job.vectors=job.angles.filter(a=>a[2]).map(([angle,score,pos])=>{
+   const theta=angle-Math.atan2(s,c)
+   return {p:grid(pos),u:Math.cos(theta),v:Math.sin(theta),score}
+  })
+  const along=Math.atan2(dy,dx)-Math.atan2(s,c)
+  const axis=.5*Math.atan2(2*(xy-x*y/n),xx-yy-(x*x-y*y)/n)
+  const options=known?[along,along+Math.PI/2,axis]:[axis]
+  let best=Infinity
+  for(const angle of options){
+   let ux=Math.cos(angle),uy=Math.sin(angle)
+   if(known&&Math.cos(angle-along)<0){ux=-ux;uy=-uy}
+   const alignment=known?Math.abs(Math.cos(angle-along)):0
+   let lo=Infinity,hi=-Infinity
+   for(const k of job.cells){
+    const [a,b]=center(k),t=b*ux-a*uy
+    lo=Math.min(lo,t);hi=Math.max(hi,t)
+   }
+   const rows=Math.max(1,Math.ceil((hi-lo+1)/spacing-1e-8))
+   const score=(1-weight)*rows+weight*(1-alignment)*Math.max(2,Math.sqrt(n)/spacing)*2
+   if(score<best){
+    best=score
+    Object.assign(job,{known,ux,uy,lo,hi,rows,alignment})
+   }
+  }
+ }
+ for(const job of jobs)prepare(job)
+ const waiting=jobs.filter(j=>j.center)
+ while(waiting.length){
+  let nearest=0
+  for(let i=1;i<waiting.length;i++)if(dist(current,waiting[i].center)<dist(current,waiting[nearest].center))nearest=i
+  const job=waiting.splice(nearest,1)[0]
+  const {ux,uy,lo,hi,rows,known,alignment}=job
+  const bands=Array.from({length:rows},()=>[])
+  const pitch=(hi-lo+1)/rows
+  for(const k of job.cells){
+   const [x,y]=center(k)
+   bands[Math.min(rows-1,Math.floor((y*ux-x*uy-lo+.5)/pitch))].push(x*ux+y*uy)
+  }
+  const spans=[]
+  for(let j=0;j<rows;j++){
+   const band=bands[j].sort((a,b)=>a-b)
+   const v=lo-.5+pitch*(j+.5)
+   const point=t=>[ux*t-uy*v,uy*t+ux*v]
+   // Split concavities, then clip each swath to reachable machine centres.
+   for(let i=0;i<band.length;){
+    const start=band[i++]
+    while(i<band.length&&band[i]-band[i-1]<=8)i++
+    const end=band[i-1]
+    let a,b
+    function flush(){
+     if(a&&dist(a,b)>=2)spans.push([a,b])
+     a=b=null
+    }
+    for(let t=start-10;t<=end+10;t+=.5){
+     const p=point(t)
+     if(p[0]<0||p[0]>=W||p[1]<0||p[1]>=H||!reachable[index(p)]){flush();continue}
+     if(a&&!safe(b,p))flush()
+     a??=p;b=p
+    }
+    flush()
+   }
+  }
+  if(spans.length&&dist(current,spans.at(-1)[0])<dist(current,spans[0][0]))spans.reverse()
+  patch=job.id
+  let started=false,missing=false
+  for(let [a,b] of spans){
+   if(!safe(a,b))continue
+   // Local votes let adjacent passes follow opposing reviewed arrows.
+   let vx=0,vy=0,mass=0
+   for(const {p,u,v,score} of job.vectors){
+    const along=(p[0]-a[0])*ux+(p[1]-a[1])*uy
+    const across=(p[1]-a[1])*ux-(p[0]-a[0])*uy
+    if(along< -spacing||along>dist(a,b)+spacing||Math.abs(across)>spacing)continue
+    const w=score/(1+(across/8)**2)
+    vx+=w*u;vy+=w*v;mass+=w
+   }
+   const norm=Math.hypot(vx,vy)
+   const dot=norm>.15*mass?(vx*ux+vy*uy)/norm:known?alignment:null
+   if(dot<0)[a,b]=[b,a]
+   const side=dot!=null&&Math.abs(dot)<.5
+   const reverseCost=dot==null||side?0:weight*2*(dist(a,b)+spacing)
+   const reverse=(reverseCost===0?1:1-weight)*(dist(current,a)-dist(current,b))>reverseCost
+   if(reverse)[a,b]=[b,a]
+   mode=null
+   link(a)
+   mode=dot==null?'unknown':side?'side':reverse?'against':'with'
+   if(dot==null)missing=true
+   add('lodged',[a,b])
+   line(a,b,mark)
+   if(!started){order.push(patch);started=true}
+  }
+  job.known=started&&!missing
+  if(missing)undirected++
+ }
+ yield [90,'倒伏斑块 '+order.length+' / '+jobs.length+' 块已布线，'+undirected+' 块方向不足',{planned:order.length}]
+
+
  // Recompute the swept area from the driven path. Never credit reverse travel.
  covered.fill(0)
  const turns={head:0,normal:0,reverse:0,constrained:0,unresolved:0}
- let tip=legs[0].a
+ let tip=legs[0].a,crossing=0
  function emit(leg,points,reverse=false,turn=null){
   const direction=reverse?'reverse':'forward'
-  const {kind,level}=leg
+  const {level,patch}=leg
+  const kind=patch!=null&&turn?'move':leg.kind
+  const phase=patch==null?'normal':'lodged'
+  const mode=kind==='lodged'?leg.mode:null
   let seg=segments.at(-1)
   for(const b of points){
    const meters=dist(tip,b)*step
    if(meters<1e-8)continue
    if(!safe(tip,b))throw Error('转弯段净距不足，请复核田块与入田口。')
-   if(!seg||seg.direction!==direction||seg.level!==level||seg.kind!==kind||seg.turn!==turn){
-    seg={kind,level,turn,direction,meters:0,utm:[world(tip)]}
+   if(!seg||seg.patchId!==patch||seg.mode!==mode||seg.direction!==direction||seg.level!==level||seg.kind!==kind||seg.turn!==turn){
+    seg={kind,phase,patchId:patch,mode,level,turn,direction,meters:0,utm:[world(tip)]}
     segments.push(seg)
     if(reverse)turns.reverse++
    }
    seg.meters+=meters
    seg.utm.push(world(b))
-   if(reverse||kind==='move')travel+=meters
-   else{length+=meters;line(tip,b,mark)}
+   if(reverse||kind==='move'){
+    travel+=meters
+    if(phase==='lodged'&&!line(tip,b,p=>!labels[index(p)]||covered[index(p)])){
+     if(!seg.crossesUncut){seg.crossesUncut=true;crossing++}
+    }
+   }
+   else{length+=meters;if(mode)usage[mode]+=meters;line(tip,b,mark)}
    tip=b
   }
  }
  for(let i=0;i<legs.length;i++){
+  reachable=i<phaseBoundary?normalReach:fullReach
   const leg=legs[i],next=legs[i+1]
   if(!next){emit(leg,[leg.b]);break}
   const angle=Math.atan2(Math.sin(next.heading-leg.heading),Math.cos(next.heading-leg.heading))
@@ -352,11 +516,18 @@ function* harvestSteps({field,avoid,gate,cut,width,laps}){
   if(bend.tight)turns.constrained++
   for(const part of bend.parts)emit(leg,part.points,part.reverse,turn)
  }
- yield [94,'作业 '+length.toFixed(1)+' m，转移 '+travel.toFixed(1)+' m',{length,travel}]
- let total=0,done=0
- for(let k=0;k<N;k++)if(crop[k]){total++;done+=covered[k]}
- return {segments,turns,completed,inner,passes,length,travel,avoid:avoid.length,step,
-  area:total*step**2,missed:(total-done)*step**2,percent:100*done/total}
+ yield [96,'作业 '+length.toFixed(1)+' m，转移 '+travel.toFixed(1)+' m',{length,travel}]
+ const summary=(total,done)=>({area:total*step**2,missed:(total-done)*step**2,percent:total?100*done/total:null})
+ let normal=0,normalDone=0,lodged=0,lodgedDone=0
+ for(let k=0;k<N;k++)if(fieldMask[k]){
+  if(labels[k]){lodged++;lodgedDone+=covered[k]}
+  else{normal++;normalDone+=covered[k]}
+ }
+ const lodgedLength=Object.values(usage).reduce((a,b)=>a+b,0)
+ const patches=jobs.map(j=>({id:j.id,directed:!!j.known,...summary(j.cells.length,j.cells.reduce((v,k)=>v+covered[k],0))}))
+ return {segments,turns,completed,inner,passes,length,travel,avoid:avoid.length,step,planned:order.length,
+  normal:summary(normal,normalDone),lodged:{...summary(lodged,lodgedDone),order,usage,undirected,patches,crossing},
+  lodgedLength,...summary(normal+lodged,normalDone+lodgedDone)}
 }
 
 // Construct a tangent maneuver in an incoming-heading frame (metres).
