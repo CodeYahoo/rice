@@ -144,7 +144,33 @@ function findParcels(rgba,W,H,near,fine){
      emit(l,row.i+1,r,b,depth+1,{...sides,top:border});return
     }
    }
-   if(near&&((r-l)*(b-t)<N*.023||Math.max(r-l,b-t)>6*Math.min(r-l,b-t)))return
+   // Long strips are common in extended flight mosaics. Require two
+   // detected margins, not just a thin crop-coloured image fragment.
+   const tall=b-t>r-l
+   const elongated=near&&Math.max(r-l,b-t)>6*Math.min(r-l,b-t)
+   if(near&&(r-l)*(b-t)<N*.023)return
+   if(elongated){
+    const [a,z]=tall?[t,b]:[l,r]
+    const [low,high]=tall?[sides.left,sides.right]:[sides.top,sides.bottom]
+    if(!low||!high)return
+    const widths=[high(a)-low(a),high(z)-low(z)]
+    if(Math.min(...widths)<Math.max(minSide,short*.15,(z-a)/10))return
+    // Sample across the fitted strip so slanted banks do not admit a
+    // parallel ditch or let the adjacent crop mask a non-crop section.
+    for(let band=0;band<5;band++){
+     let hits=0,textured=0
+     for(let i=0;i<12;i++){
+      const v=a+(z-a)*(band+(i+.5)/12)/5
+      for(let j=0;j<12;j++){
+       const u=low(v)+(high(v)-low(v))*(j+.5)/12
+       const k=tall?index(u,v):index(v,u)
+       hits+=crop[k]||0
+       if(fine[k])textured++
+      }
+     }
+     if(hits<.8*144||textured<.75*144)return
+    }
+   }
    let covered=0,total=0,texture=0,core=0,flat=0
    for(let y=t;y<=b;y+=3)for(let x=l;x<=r;x+=3){
     if(near&&!fine[index(x,y)])flat++
@@ -249,6 +275,7 @@ if(typeof document==='undefined'){
  window.parcels=parcelEditor()
 }
 function parcelEditor(){
+ const parcelWorkerURL=document.currentScript.src
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
  svg.id='parcelLayer'
  map.insertBefore(svg,$('#caption'))
@@ -318,7 +345,7 @@ function parcelEditor(){
    const ctx=canvas.getContext('2d')
    ctx.drawImage(base,0,0,w,h)
    const pixels=ctx.getImageData(0,0,w,h).data
-   const job=task=new Worker('parcels.js')
+   const job=task=new Worker(parcelWorkerURL)
    job.onmessage=e=>{
     if(task!==job)return
     job.terminate();task=null

@@ -393,7 +393,7 @@ map.addEventListener('pointerup',e=>{
 },true)
 map.addEventListener('pointercancel',()=>{entryPress=null})
 
-const harvestKinds={head:['开边','#ffbd34'],inward:['向心回转','#53ffce'],finish:['往复补割','#f59bff'],lodged:['倒伏稻收割','#40bcff'],move:['转移','#ffffff']}
+const harvestKinds={head:['开边','#ffbd34'],inward:['向心回转','#53ffce'],finish:['往复补割','#f59bff'],bridge:['跨区开道','#ff9348'],lodged:['倒伏稻收割','#40bcff'],move:['转移','#ffffff']}
 function canHarvest(){
  const p=entryPlan
  return p?.selected&&p.geo&&p.scan&&!p.manual&&!p.worker
@@ -488,7 +488,7 @@ function runHarvest(){
  }
  try{
   const avoid=scan.patches.filter(p=>p.areaM2>=entrySettings.smallM2)
-  worker=plan.worker=new Worker('harvest.js?v=1ca79f3e7d')
+  worker=plan.worker=new Worker('harvest.js?v=59d1ce0df8')
   plan.history=[]
   plan.status={i:0,label:harvestStages[0],percent:0,step:0,metrics:{}}
   if($('#readout').hidden)$('#fold').click()
@@ -524,7 +524,7 @@ function harvestPanel(){
  const r=route?.data??status.metrics
  const metric=(key,unit,digits=0)=>r[key]==null?'<span class="awaitMetric">正在计算</span>':r[key].toFixed(digits)+unit
  const percent=part=>part.percent==null?'无目标':part.percent.toFixed(1)+'%'
- const stats={lodged:metric('lodgedLength',' m',1),head:metric('completed',' 圈'),inward:metric('inner',' 层'),finish:metric('passes',' 趟'),move:metric('travel',' m',1)}
+ const stats={bridge:metric('bridgeLength',' m',1),lodged:metric('lodgedLength',' m',1),head:metric('completed',' 圈'),inward:metric('inner',' 层'),finish:metric('passes',' 趟'),move:metric('travel',' m',1)}
  const locked=status?'disabled':''
  return `<div id="entryPanel"><button id="reviewEntry" ${locked}>← 调整入田口与参数</button>
  <h2>田块 ${plot.id} · 收割路径</h2>
@@ -534,9 +534,11 @@ function harvestPanel(){
  <p>目标 ${metric('area',' m²',1)} · 未覆盖约 ${metric('missed',' m²',1)}</p>
  ${route?`<p>正常稻 ${percent(r.normal)} · 倒伏区 ${percent(r.lodged)}</p>`:''}</div>
  ${route?`<details class="flowArchive"><summary>计算记录 · ${entryPlan.history.length} 步已完成</summary>${logBox(entryPlan)}</details>`:''}
- <p>入田口 ${selected.label} · 先避让再收割 ${metric('avoid',' 块')} ≥ ${entrySettings.smallM2} m² 的倒伏区</p>
- ${Object.entries(harvestKinds).map(([key,[title,color]])=>`<label class="harvestKey"><input type="checkbox" ${(route?route.hidden.has(key):key==='lodged')?'':'checked'} ${locked} data-track="${key}" ><i style="background:${color}"></i>${title}<strong>${stats[key]}</strong></label>`).join('')}
+ <p>入田口 ${selected.label} · 分区作业，定向收割 ${metric('avoid',' 块')} ≥ ${entrySettings.smallM2} m² 的倒伏区</p>
+ ${Object.entries(harvestKinds).filter(([key])=>key!=='bridge'||r?.bridges).map(([key,[title,color]])=>`<label class="harvestKey"><input type="checkbox" ${(route?route.hidden.has(key):key==='lodged')?'':'checked'} ${locked} data-track="${key}" ><i style="background:${color}"></i>${title}<strong>${stats[key]}</strong></label>`).join('')}
  <label class="harvestKey"><input type="checkbox" ${route?.hidden.has('boundary')?'':'checked'} ${locked} data-track="boundary" ><i class="boundaryDash"></i>田块边界</label>
+ ${route&&r.bridges?`<p>正常稻分为 ${r.regions} 个作业区，橙色线表示提前收割或通过狭窄区的 ${r.bridges} 条连接路径，需现场复核。</p>`:''}
+ ${route&&r.blockedArea>0?`<p class="gateWarning">受田界净距限制，另有约 ${r.blockedArea.toFixed(1)} m² 车中心可用区域与入口隔离，请分区进田。</p>`:''}
  ${route&&r.avoid?`<div class="lodgedStats"><b>倒伏阶段 · ${r.planned} / ${r.avoid} 块已布线</b>
  <p>顺收 ${r.lodged.usage.with.toFixed(1)} m · 侧收 ${r.lodged.usage.side.toFixed(1)} m · 逆收 ${r.lodged.usage.against.toFixed(1)} m</p>
  <p>未覆盖约 ${r.lodged.missed.toFixed(1)} m²${r.lodged.undirected?' · '+r.lodged.undirected+' 块方向待核':''}</p>
@@ -572,7 +574,7 @@ function harvestOverlay(screen,sx){
  const shown=paths.filter(p=>(!solo||p.phase==='lodged')&&!hidden.has(p.kind)&&!hidden.has(p.phase))
  if(!shown.length)return ''
  const start=screen(shown[0].ps[0]),end=screen(shown.at(-1).ps.at(-1))
- const d={head:'',inward:'',finish:'',move:'',reverse:'',lodged:''}
+ const d={head:'',inward:'',finish:'',bridge:'',move:'',reverse:'',lodged:''}
  let arrows=''
  const markers=new Set()
  for(const {kind,ps,reverse} of shown){

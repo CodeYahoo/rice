@@ -99,7 +99,7 @@ function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeig
   }
   return max
  }
- const max=clearance(crop)
+ clearance(crop)
  yield [29,'网格间距 '+(step*100).toFixed(2)+' cm，机宽 '+width.toFixed(2)+' m']
  const spacing=15,margin=width/(2*step)+1,first=margin+1.5
  const start=grid(gate)
@@ -126,14 +126,41 @@ function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeig
    if(u===to)return
    if(to<0)reachable[u]=1
    for(const j of [u+1,u-1,u+W,u-W]){
-    if(clear[j]>=margin&&parent[j]===-1&&(!avoidUncut||!labels[j]||covered[j])){parent[j]=u;queue[tail++]=j}
+    if((to<0?clear[j]>=margin:reachable[j])&&parent[j]===-1&&(!avoidUncut||!labels[j]||covered[j])){parent[j]=u;queue[tail++]=j}
    }
   }
   return tail
  }
- const accessible=flood(seed,-1)
- yield [42,'入口连通范围约 '+(accessible*step*step).toFixed(1)+' m²']
- const safe=(a,b)=>line(a,b,p=>reachable[index(p)])
+ // Compute field-only access separately. Never join through a narrow neck
+ // in the field boundary, even when opening a pass through lodged crop.
+ clearance(fieldMask)
+ flood(seed,-1)
+ const fullReach=reachable
+ const max=clearance(crop)
+ const zones=new Int32Array(N)
+ let zoneCount=0,blocked=0
+ reachable=new Uint8Array(N)
+ function labelZone(from){
+  const id=++zoneCount
+  let tail=1
+  queue[0]=from;zones[from]=id
+  for(let i=0;i<tail;i++){
+   const u=queue[i]
+   reachable[u]=1
+   for(const j of [u+1,u-1,u+W,u-W])if(!zones[j]&&fullReach[j]&&clear[j]>=margin){
+    zones[j]=id;queue[tail++]=j
+   }
+  }
+  return tail
+ }
+ const accessible=labelZone(seed)
+ for(let k=0;k<N;k++)if(!zones[k]&&clear[k]>=margin){
+  if(fullReach[k])labelZone(k)
+  else blocked++
+ }
+ const normalReach=reachable
+ yield [42,'入口连通范围约 '+(accessible*step*step).toFixed(1)+' m²，识别 '+zoneCount+' 个正常稻可通行分区']
+ const safe=(a,b)=>line(a,b,p=>reachable[index(p)]&&(reachable!==normalReach||zones[index(p)]===zones[index(a)]))
  const covered=new Uint8Array(N),segments=[],tracks=[],legs=[]
  let current=center(seed),length=0,travel=0
  function mark([x,y]){
@@ -151,7 +178,7 @@ function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeig
    const a=current,len=dist(a,b)
    if(len<1e-6)continue
    if(!safe(a,b))throw Error('路径净距不足，请更换入田口或检查田块边界。')
-   legs.push({kind,level,patch,mode,a,b,len,heading:Math.atan2(b[1]-a[1],b[0]-a[0])})
+   legs.push({kind,level,patch,mode,transfer:reachable===network,a,b,len,heading:Math.atan2(b[1]-a[1],b[0]-a[0])})
    current=b
   }
  }
@@ -225,7 +252,7 @@ function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeig
     }
    }
   }
-  if(!loops.length)break
+  if(!loops.length)continue
   if(level<laps)completed++
   else inner++
   let lapStart
@@ -251,100 +278,157 @@ function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeig
   if(lapStart)current=lapStart
   if(level+1===laps)yield [55,'已提取 '+completed+' 圈开边线',{completed}]
  }
- if(!completed)throw Error('没有足够的开边空间，请复核边界或倒伏阈值。')
+
  if(completed<laps)yield [55,'计划 '+laps+' 圈，实际可开边 '+completed+' 圈',{completed}]
  yield [69,'已提取 '+inner+' 层向心回转线',{inner}]
  // Alternate along the longest edge in the remaining uncut strips.
- const pending=new Uint8Array(N)
- let count=0
- for(let i=0;i<N;i++)if(!covered[i]&&reachable[i]){pending[i]=1;count++}
- let passes=0
+ let passes=0,rechecks=0
  const extra=[]
- for(const shape of vectorize(pending,W,H,count)){
-  const [left,top,right,bottom]=shape.box
-  if(shape.pixels<50)continue
-  const vertical=bottom-top>right-left
-  const [a,b,l,r]=vertical?[left,right,top,bottom]:[top,bottom,left,right]
-  const rows=Math.ceil((b-a)/spacing),point=(i,j)=>vertical?[j+.5,i+.5]:[i+.5,j+.5]
-  let reverse=current[vertical?1:0]>(l+r)/2
-  const group=[]
-  for(let n=0;n<rows;n++){
-   const j=Math.floor(a+(n+.5)*(b-a)/rows)
-   const spans=[]
-   for(let i=l;i<r;){
-    if(!(pending[index(point(i,j))]&1)){i++;continue}
-    const begin=i++
-    while(i<r&&(pending[index(point(i,j))]&1))i++
-    if(i-begin>=8)spans.push([point(begin,j),point(i-1,j)])
+ function finishStrips(recheck){
+  const pending=new Uint8Array(N)
+  let count=0
+  for(let i=0;i<N;i++)if(!covered[i]&&reachable[i]){pending[i]=1;count++}
+  for(const shape of vectorize(pending,W,H,count)){
+   const [left,top,right,bottom]=shape.box
+   if(shape.pixels<(recheck?100:50))continue
+   // A second sweep across the first scan direction catches irregular ends.
+   const vertical=(bottom-top>right-left)!==recheck
+   const [a,b,l,r]=vertical?[left,right,top,bottom]:[top,bottom,left,right]
+   const rows=Math.ceil((b-a)/spacing),point=(i,j)=>vertical?[j+.5,i+.5]:[i+.5,j+.5]
+   let reverse=current[vertical?1:0]>(l+r)/2
+   const groups=new Map()
+   for(let n=0;n<rows;n++){
+    const j=Math.floor(a+(n+.5)*(b-a)/rows)
+    const spans=[]
+    for(let i=l;i<r;){
+     const needed=i=>(pending[index(point(i,j))]&1)&&!covered[index(point(i,j))]
+     if(!needed(i)){i++;continue}
+     const begin=i++
+     while(i<r&&needed(i))i++
+     if(i-begin>=8)spans.push([point(begin,j),point(i-1,j)])
+    }
+    if(reverse)spans.reverse()
+    for(const span of spans){
+     if(reverse)span.reverse()
+     const id=zones[index(span[0])]
+     if(!groups.has(id))groups.set(id,[])
+     groups.get(id).push({kind:'finish',points:span});passes++
+     if(recheck)rechecks++
+     line(...span,mark)
+    }
+    reverse=!reverse
    }
-   if(reverse)spans.reverse()
-   for(const span of spans){
-    if(reverse)span.reverse()
-    group.push({kind:'finish',points:span});passes++
-   }
-   reverse=!reverse
+   extra.push(...groups.values())
   }
-  if(group.length)extra.push(group)
  }
- yield [80,'沿狭窄余区安排 '+passes+' 趟补割',{passes}]
+ finishStrips(false)
+ finishStrips(true)
+ yield [80,'安排 '+passes+' 趟补割，其中覆盖复查新增 '+rechecks+' 趟',{passes}]
  // Visit isolated rings and small finishing strips as local excursions.
  // Returning at the same point preserves the uncut remainder of the main lap.
- const main=[],groups=[]
- for(const track of tracks){
-  if(main.at(-1)?.level===track.level)groups.push([track])
-  else main.push({...track,visits:[]})
+ const batches=new Map([[1,{tracks:[],extra:[]}]])
+ function batch(track){
+  const id=zones[index(track.points[0])]
+  if(!batches.has(id))batches.set(id,{tracks:[],extra:[]})
+  return batches.get(id)
  }
- const tail=[]
- for(const group of [...groups,...extra]){
-  const firstTrack=group[0],loop=!!firstTrack.level
-  const a=firstTrack.points[0],b=group.at(-1).points.at(-1)
-  if(!loop&&group.some(t=>dist(...t.points)*step>15)){tail.push(group);continue}
-  let best=Infinity,visit
-  for(const track of main){
-   if(loop?track.level!==firstTrack.level:inner&&track.kind==='head')continue
-   for(let i=1;i<track.points.length;i++){
-    const u=track.points[i-1],v=track.points[i],dx=v[0]-u[0],dy=v[1]-u[1]
-    const t=Math.max(0,Math.min(1,(((a[0]+b[0])/2-u[0])*dx+((a[1]+b[1])/2-u[1])*dy)/(dx*dx+dy*dy)))
-    const p=at(u,v,t),d=dist(a,p)+dist(b,p)
-    if(d>=best)continue
-    const cost=d+(safe(p,a)&&safe(p,b)?0:spacing*4)
-    if(cost<best){best=cost;visit={track,i,t,p,group}}
+ for(const track of tracks)batch(track).tracks.push(track)
+ for(const group of extra)batch(group[0]).extra.push(group)
+ function workZone({tracks,extra}){
+  const main=[],groups=[]
+  for(const track of tracks){
+   if(main.at(-1)?.level===track.level)groups.push([track])
+   else main.push({...track,visits:[]})
+  }
+  const tail=[]
+  for(const group of [...groups,...extra]){
+   const firstTrack=group[0],loop=!!firstTrack.level
+   const a=firstTrack.points[0],b=group.at(-1).points.at(-1)
+   if(!loop&&group.some(t=>dist(...t.points)*step>15)){tail.push(group);continue}
+   let best=Infinity,visit
+   for(const track of main){
+    if(loop?track.level!==firstTrack.level:inner&&track.kind==='head')continue
+    for(let i=1;i<track.points.length;i++){
+     const u=track.points[i-1],v=track.points[i],dx=v[0]-u[0],dy=v[1]-u[1]
+     const t=Math.max(0,Math.min(1,(((a[0]+b[0])/2-u[0])*dx+((a[1]+b[1])/2-u[1])*dy)/(dx*dx+dy*dy)))
+     const p=at(u,v,t),d=dist(a,p)+dist(b,p)
+     if(d>=best)continue
+     const cost=d+(safe(p,a)&&safe(p,b)?0:spacing*4)
+     if(cost<best){best=cost;visit={track,i,t,p,group}}
+    }
+   }
+   if(visit)visit.track.visits.push(visit)
+   else tail.push(group)
+  }
+  function work(group){
+   for(const {kind,points,level} of group){link(points[0]);add(kind,points,level)}
+  }
+  for(const {kind,points,level,visits} of main){
+   link(points[0])
+   let i=1
+   for(const v of visits.sort((a,b)=>a.i-b.i||a.t-b.t)){
+    add(kind,[current,...points.slice(i,v.i),v.p],level)
+    work(v.group);link(v.p);i=v.i
+   }
+   add(kind,[current,...points.slice(i)],level)
+  }
+  while(tail.length){
+   tail.sort((a,b)=>dist(current,a[0].points[0])-dist(current,b[0].points[0]))
+   work(tail.shift())
+  }
+ }
+ // Reuse worked zones and the centre lines of previously opened passes.
+ // Multi-source BFS minimises new grid steps through avoided crop.
+ current=center(seed)
+ let bridges=0
+ const regionCount=batches.size
+ const network=new Uint8Array(N)
+ function connectZone(id){
+  let head=0,tail=0
+  parent.fill(-1)
+  for(let k=0;k<N;k++)if(zones[k]===id||network[k]){
+   network[k]=1;parent[k]=k;queue[tail++]=k
+  }
+  while(head<tail){
+   const u=queue[head++]
+   if(batches.has(zones[u])){
+    const path=[center(u)]
+    for(let k=u;parent[k]!==k;k=parent[k])path.push(center(parent[k]))
+    path.reverse()
+    reachable=network
+    link(path[0])
+    reachable=fullReach
+    const route=simplify(path)
+    add('bridge',route)
+    // Mark a thin connected centre corridor inside the swept swath.
+    for(let i=1;i<route.length;i++)line(route[i-1],route[i],p=>{
+     const k=index(p)
+     for(const j of [k,k-1,k+1,k-W,k+W])if(fullReach[j])network[j]=1
+     return mark(p)
+    })
+    reachable=normalReach
+    bridges++
+    return zones[u]
+   }
+   for(const v of [u+1,u-1,u+W,u-W])if(fullReach[v]&&parent[v]===-1){
+    parent[v]=u;queue[tail++]=v
    }
   }
-  if(visit)visit.track.visits.push(visit)
-  else tail.push(group)
+  throw Error('分区间没有满足田埂净距的通道，请分区规划。')
  }
- current=center(seed)
- function work(group){
-  for(const {kind,points,level} of group){link(points[0]);add(kind,points,level)}
+ let id=1
+ while(batches.size){
+  workZone(batches.get(id))
+  batches.delete(id)
+  if(batches.size)id=connectZone(id)
  }
- for(const {kind,points,level,visits} of main){
-  link(points[0])
-  let i=1
-  for(const v of visits.sort((a,b)=>a.i-b.i||a.t-b.t)){
-   add(kind,[current,...points.slice(i,v.i),v.p],level)
-   work(v.group);link(v.p);i=v.i
-  }
-  add(kind,[current,...points.slice(i)],level)
- }
- while(tail.length){
-  tail.sort((a,b)=>dist(current,a[0].points[0])-dist(current,b[0].points[0]))
-  work(tail.shift())
- }
- // Connect only after all normal work has been scheduled. Rebuild clearance
- // against the field boundary, retaining the old mask for normal maneuvers.
- const normalReach=reachable
+ if(!legs.length)throw Error('没有足够的作业空间，请复核边界或倒伏阈值。')
  const jobs=avoid.map((_,i)=>({id:lodging[i]?.id??i+1,angles:lodging[i]?.angles||[],cells:[]}))
- const phaseBoundary=legs.length
+
  let undirected=0
  const usage={with:0,side:0,against:0,unknown:0}
- if(jobs.length){
-  reachable=new Uint8Array(N)
-  clearance(fieldMask)
-  flood(index(current),-1)
-  for(let k=0;k<N;k++)if(fieldMask[k]&&labels[k])jobs[labels[k]-1].cells.push(k)
- }
- const fullReach=reachable
+ reachable=fullReach
+ for(let k=0;k<N;k++)if(fieldMask[k]&&labels[k])jobs[labels[k]-1].cells.push(k)
  const weight=Math.max(0,Math.min(1,directionWeight))
  const order=[]
  // A concentration-weighted direction and a principal shape axis give
@@ -467,7 +551,7 @@ function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeig
   const direction=reverse?'reverse':'forward'
   const {level,patch}=leg
   const kind=patch!=null&&turn?'move':leg.kind
-  const phase=patch==null?'normal':'lodged'
+  const phase=leg.transfer||leg.kind==='bridge'?'bridge':patch==null?'normal':'lodged'
   const mode=kind==='lodged'?leg.mode:null
   let seg=segments.at(-1)
   for(const b of points){
@@ -492,8 +576,8 @@ function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeig
   }
  }
  for(let i=0;i<legs.length;i++){
-  reachable=i<phaseBoundary?normalReach:fullReach
   const leg=legs[i],next=legs[i+1]
+  reachable=leg.transfer?network:leg.kind==='bridge'||leg.patch!=null?fullReach:normalReach
   if(!next){emit(leg,[leg.b]);break}
   const angle=Math.atan2(Math.sin(next.heading-leg.heading),Math.cos(next.heading-leg.heading))
   const degrees=Math.abs(angle)*180/Math.PI
@@ -525,7 +609,8 @@ function* harvestSteps({field,avoid,gate,cut,width,laps,lodging=[],directionWeig
  }
  const lodgedLength=Object.values(usage).reduce((a,b)=>a+b,0)
  const patches=jobs.map(j=>({id:j.id,directed:!!j.known,...summary(j.cells.length,j.cells.reduce((v,k)=>v+covered[k],0))}))
- return {segments,turns,completed,inner,passes,length,travel,avoid:avoid.length,step,planned:order.length,
+ const bridgeLength=segments.reduce((s,t)=>s+(t.kind==='bridge'&&t.direction==='forward'?t.meters:0),0)
+ return {regions:regionCount,bridges,bridgeLength,rechecks,blockedArea:blocked*step**2,segments,turns,completed,inner,passes,length,travel,avoid:avoid.length,step,planned:order.length,
   normal:summary(normal,normalDone),lodged:{...summary(lodged,lodgedDone),order,usage,undirected,patches,crossing},
   lodgedLength,...summary(normal+lodged,normalDone+lodgedDone)}
 }
